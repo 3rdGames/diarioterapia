@@ -2,9 +2,10 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase
 import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendPasswordResetEmail,signOut,updateProfile,deleteUser,reauthenticateWithCredential,EmailAuthProvider} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {getFirestore,collection,getDocs,doc,runTransaction,deleteDoc} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {firebaseConfig} from './firebase-config.js';
+import {AI_ENDPOINT} from './ai-config.js';
 const $=s=>document.querySelector(s),app=$('#app'),mem={};
 const st={get(k){try{return localStorage.getItem(k)}catch(e){return mem[k]??null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){mem[k]=v}},del(k){try{localStorage.removeItem(k)}catch(e){}delete mem[k]}};
-let E={},R={},sel,view=new Date(),mood=0,sessionKey='',page='inicio',busy=false,dirty=false,unlocked=false;
+let E={},R={},sel,view=new Date(),mood=0,page='inicio',busy=false,dirty=false,unlocked=false;
 const theme=st.get('diario:theme');if(['light','dark'].includes(theme))document.documentElement.dataset.theme=theme;
 const pad=n=>String(n).padStart(2,'0'),key=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()),mkey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1);
 const NOCFG=String(firebaseConfig.apiKey).startsWith('COLE');
@@ -69,7 +70,7 @@ function authScreen(mode){
   };
 }
 function labelInputs(){document.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(e=>{if(!e.getAttribute('aria-label'))e.setAttribute('aria-label',e.placeholder)});document.querySelectorAll('.err').forEach(e=>e.setAttribute('role','status'))}
-function clearPrivate(){E={};R={};snap={};sessionKey='';unlocked=false;dirty=false}
+function clearPrivate(){E={};R={};snap={};unlocked=false;dirty=false}
 async function exitAccount(){if(busy)return;try{await signOut(auth)}catch{alert('Não foi possível sair. Tente novamente.')}}
 function pinScreen(){
   clearPrivate();
@@ -134,7 +135,7 @@ function home(){
   <section class="panel" data-panel="inicio" id="dash"></section>
   <section class="panel" data-panel="diario" hidden><div class="journal-grid"><div class="sec"><div class="row"><button id="pv" class="ic" aria-label="Mês anterior"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="mt" style="text-transform:capitalize"></h2><button id="nx" class="ic" aria-label="Próximo mês"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div><div class="cal" id="cal"></div><button class="btn o" id="today">Voltar para hoje</button></div><div class="editor-stack"><div class="sec" id="ed"></div><div id="an"></div></div></div></section>
   <section class="panel" data-panel="evolucao" hidden><div class="sec"><div class="row"><button class="ic" id="mp" aria-label="Mês anterior">‹</button><h2 id="monthLabel"></h2><button class="ic" id="mn" aria-label="Próximo mês">›</button></div><div id="trend"></div></div><div id="mr"></div></section>
-  <section class="panel" data-panel="conta" hidden><div class="settings-grid"><div><div id="ac"></div><div id="themeCard" class="sec"><h2>Aparência</h2><label class="label" for="themeChoice">Tema</label><select id="themeChoice"><option value="auto">Sistema</option><option value="light">Claro</option><option value="dark">Escuro</option></select></div></div><div><div id="ak"></div><div id="bk"></div></div></div><div class="sec"><h2>Privacidade</h2><p class="mut">O diário fica no Firebase da aplicação. O acesso é vinculado à sua conta; os responsáveis pela infraestrutura podem ter acesso aos dados. Não há criptografia de ponta a ponta. O PIN é uma barreira local, não criptografia. As análises são opcionais e enviam o texto selecionado à Anthropic. Não compartilhe chaves ou backups.</p></div></section>
+  <section class="panel" data-panel="conta" hidden><div class="settings-grid"><div><div id="ac"></div><div id="themeCard" class="sec"><h2>Aparência</h2><label class="label" for="themeChoice">Tema</label><select id="themeChoice"><option value="auto">Sistema</option><option value="light">Claro</option><option value="dark">Escuro</option></select></div></div><div><div id="ak"></div><div id="bk"></div></div></div><div class="sec"><h2>Privacidade</h2><p class="mut">O diário fica no Firebase da aplicação. O acesso é vinculado à sua conta; os responsáveis pela infraestrutura podem ter acesso aos dados. Não há criptografia de ponta a ponta. O PIN é uma barreira local, não criptografia. As análises são opcionais e enviam o texto selecionado ao serviço Cloudflare Workers AI após sua confirmação. Não compartilhe backups.</p></div></section>
   <p class="footnote">O Diário Terapia é um espaço de reflexão e não substitui acompanhamento psicológico ou psiquiátrico. Em situação de risco imediato, procure atendimento de emergência.</p></main></div>`;
   const current=page;page='';changePage(current);
   $('#welcome').textContent='Olá, '+me.name+'. '+new Date().toLocaleDateString('pt-BR',{day:'numeric',month:'long'});
@@ -181,26 +182,31 @@ function editor(){
  if(lk){msg.textContent='Registro analisado e bloqueado para edição.';box.append(msg);return}box.append(sv,ai,msg);
  async function persist(analyzeNow){
   if(busy)return;const t=ta.value.trim();if(!t){msg.textContent='Escreva sobre seu dia primeiro.';return}
-  if(analyzeNow&&!sessionKey){msg.textContent='Ative a chave de IA nos Ajustes antes de analisar.';return}
-  if(analyzeNow&&!confirm('A análise enviará este texto e o humor à Anthropic. Se for concluída, o registro será bloqueado. Deseja continuar?'))return;
+  if(analyzeNow&&!AI_ENDPOINT){msg.textContent='A IA online ainda não foi configurada. Seu registro pode ser salvo normalmente.';return}
+  if(analyzeNow&&!confirm('O texto deste dia e seu humor serão enviados ao serviço de IA Cloudflare para gerar uma reflexão. Se for concluída, o registro será bloqueado. Deseja continuar?'))return;
   const o={...e,mood,txt:t},previous=E[date];busy=true;sv.disabled=ai.disabled=true;ta.readOnly=true;msg.textContent='Salvando…';
   try{E[date]=o;await save();dirty=false;cal();dashboard();monthly();msg.textContent='Registro salvo na nuvem.';
-   if(analyzeNow){msg.textContent='Analisando…';const analysis=await analyze(o,dt);if(typeof analysis?.analise!=='string'||!analysis.analise.trim()||!Array.isArray(analysis.dicas)||!analysis.dicas.every(x=>typeof x==='string'))throw Error('Resposta de IA inválida.');const final={...o,an:analysis,locked:true};E[date]=final;try{await save()}catch(err){E[date]=o;throw err}editor();showAn();dashboard()}
+   if(analyzeNow){msg.textContent='Analisando…';const analysis=await analyze(o,date);if(typeof analysis?.analise!=='string'||!analysis.analise.trim()||!Array.isArray(analysis.dicas)||!analysis.dicas.every(x=>typeof x==='string'))throw Error('Resposta de IA inválida.');const final={...o,an:analysis,locked:true};E[date]=final;try{await save()}catch(err){E[date]=o;throw err}editor();showAn();dashboard()}
   }catch(err){if(!snap['e'+date]||snap['e'+date]!==stable(o)){if(previous)E[date]=previous;else delete E[date];dirty=true;msg.textContent='Não foi possível confirmar o salvamento. Verifique a conexão e tente novamente.'}else msg.textContent='Registro salvo. A análise não foi concluída; ele continua editável. '+(err.message||'');}
   finally{busy=false;sv.disabled=ai.disabled=false;ta.readOnly=false}
  }
  sv.onclick=()=>persist(false);ai.onclick=()=>persist(true);
 }
-const SYS='Você é um(a) assistente de apoio emocional com base em psicologia (TCC, psicologia positiva, mindfulness): acolhedor(a), honesto(a) e direto(a), sem julgamento e sem bajular. Escreva em português do Brasil, falando com a pessoa em "você". Não faça diagnósticos; você não substitui terapia. Se houver sinais de risco (autolesão, desesperança grave), acolha e recomende ajuda profissional e o CVV (188). Responda SOMENTE com JSON válido, sem markdown.';
-const MODEL='claude-sonnet-5-5';
-async function ask(p){
-  const k=sessionKey;if(!k)throw new Error('nokey');
-  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':k,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:MODEL,max_tokens:1500,system:SYS,messages:[{role:'user',content:p}]})});
-  if(!r.ok){let m='';try{m=((await r.json()).error||{}).message||''}catch(e){}if(/credit balance/i.test(m))throw new Error('Saldo de créditos da API insuficiente. Adicione créditos em console.anthropic.com → Billing.');throw new Error('Erro '+r.status+(m?' — '+m:''))}
-  const d=await r.json(),t=d.content.map(c=>c.text||'').join('');
-  try{return JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1))}catch(e){throw new Error('A IA respondeu em formato inesperado. Tente novamente.')}
+const AI_ERRORS={auth:'Sua sessão expirou. Entre novamente.',too_large:'O texto é longo demais para a análise. Reduza o texto ou salve sem análise.',rate_limit:'Limite temporário de análises atingido. Tente novamente em um minuto.',invalid_ai:'A IA não retornou uma reflexão válida. Tente novamente.',unavailable:'O serviço de IA está ocupado ou indisponível. Tente novamente mais tarde.',not_configured:'O serviço ainda não foi configurado.',invalid:'O registro não pôde ser processado.'};
+async function ask(kind,text,period,mood=0){
+ if(!AI_ENDPOINT)throw Error('O serviço de IA ainda não foi configurado.');
+ if(!auth.currentUser)throw Error(AI_ERRORS.auth);
+ const token=await auth.currentUser.getIdToken();
+ const ctl=new AbortController(),timeout=setTimeout(()=>ctl.abort(),45000);
+ try{
+  const r=await fetch(AI_ENDPOINT.replace(/\/$/,'')+'/analyze',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({kind,text,period,mood}),signal:ctl.signal});
+  const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(AI_ERRORS[data.error]||AI_ERRORS.unavailable);
+  if(!data.analysis||typeof data.analysis!=='object')throw Error(AI_ERRORS.invalid_ai);
+  return data.analysis;
+ }catch(e){if(e.name==='AbortError')throw Error('A análise demorou mais que o esperado. Tente novamente.');if(e instanceof TypeError)throw Error('Não foi possível conectar ao serviço de IA. Verifique a internet.');throw e}
+ finally{clearTimeout(timeout)}
 }
-const analyze=(o,dt)=>ask(`Analise este dia de diário (${dt}). Humor (1-5): ${o.mood||'não informado'}.\n\n${o.txt}\n\nSeja breve. Avalie com honestidade se as atitudes da pessoa ajudaram ou não.\nJSON: {"analise":"análise crítica curta, no máximo 3 frases","dicas":["3 dicas práticas e curtas de como o dia poderia ter sido melhor"]}`);
+const analyze=(o,date)=>ask('daily',o.txt,date,Number(o.mood)||0);
 function list(t,a){const f=document.createDocumentFragment();if(!Array.isArray(a)||!a.length)return f;f.append(el('h3',0,t));const u=el('ul');a.forEach(x=>u.append(el('li',0,x)));f.append(u);return f}
 function para(t,x){const f=document.createDocumentFragment();if(!x)return f;f.append(el('h3',0,t),el('p',0,x));return f}
 function showAn(){
@@ -220,10 +226,10 @@ function monthly(){
   const draw=r=>{out.innerHTML='';if(r)out.append(para('Visão geral',r.resumo),list('Padrões',r.padroes),list('Destaques',r.destaques),list('Pontos de atenção',r.atencao),list('Conselhos para o próximo mês',r.conselhos),para('Meta sugerida',r.meta))};
   draw(R[mk]);
   btn.onclick=async()=>{
-    if(busy)return;if(!sessionKey){out.append(el('p',{className:'err'},'Ative sua chave de IA em Ajustes.'));return}if(!confirm('O texto dos registros deste mês será enviado à Anthropic para gerar o relatório. Continuar?'))return;busy=true;btn.disabled=true;btn.textContent='Gerando…';
+    if(busy)return;if(!AI_ENDPOINT){out.append(el('p',{className:'err'},'A IA online ainda não foi configurada.'));return}if(!confirm('O texto dos registros deste mês será enviado ao serviço de IA Cloudflare para gerar o relatório (até 14.000 caracteres). Continuar?'))return;busy=true;btn.disabled=true;btn.textContent='Gerando…';
     const txt=days.map(k=>`${k} | humor ${E[k].mood||'?'} | ${txtOf(E[k])}`).join('\n').slice(0,14000);
-    try{const x=await ask(`Faça o relatório mensal (${mk}) com estas entradas:\n${txt}\n\nJSON: {"resumo":"3-4 frases","padroes":["padrões emocionais e de comportamento, gatilhos, evolução"],"destaques":["conquistas e bons momentos"],"atencao":["pontos que, na psicologia, merecem cuidado"],"conselhos":["4 conselhos práticos"],"meta":"uma meta simples para o próximo mês"}`);if(typeof x?.resumo!=='string'||!x.resumo.trim())throw Error('Resposta de IA inválida.');const prev=R[mk];R[mk]=x;try{await save()}catch(err){if(prev)R[mk]=prev;else delete R[mk];throw err}draw(x);btn.textContent='Gerar novamente'}
-    catch(e){out.innerHTML='';out.append(el('p',{className:'err'},e.message==='nokey'?'Adicione sua chave da API no fim da página.':'Falha: '+e.message));btn.textContent='Tentar de novo'}
+    try{const x=await ask('monthly',txt,mk);if(typeof x?.resumo!=='string'||!x.resumo.trim())throw Error('Resposta de IA inválida.');const prev=R[mk];R[mk]=x;try{await save()}catch(err){if(prev)R[mk]=prev;else delete R[mk];throw err}draw(x);btn.textContent='Gerar novamente'}
+    catch(e){out.innerHTML='';out.append(el('p',{className:'err'},'Falha: '+e.message));btn.textContent='Tentar de novo'}
     busy=false;btn.disabled=false;
   };
   c.append(btn,out);box.append(el('hr'),c);
@@ -258,13 +264,13 @@ function backup(){
   c.append(pw,ex,im,fi,msg);box.append(el('hr'),c);
 }
 function apiCard(){
- const box=$('#ak');box.innerHTML='';const c=el('div',{className:'sec'}),msg=el('p',{className:'mut'}),info=el('p',{className:'mut'});msg.setAttribute('role','status');
- const update=()=>{info.textContent=sessionKey?'Chave ativa nesta sessão. Ela será esquecida ao bloquear, sair ou recarregar.':'A análise é opcional. Informe sua chave Anthropic para usar nesta sessão. O texto só é enviado após confirmação.'};
- const k=el('input',{type:'password',placeholder:'Chave da API (sk-ant-…) ',autocomplete:'off'}),sv=el('button',{className:'btn'},'Ativar nesta sessão'),rm=el('button',{className:'btn o'},'Desativar chave');update();
- sv.onclick=()=>{const v=k.value.trim();if(!v.startsWith('sk-ant-')){msg.textContent='Chave inválida.';return}sessionKey=v;st.del('diario:apikey');k.value='';update();msg.textContent='Chave ativada.'};
- rm.onclick=()=>{sessionKey='';st.del('diario:apikey');update();msg.textContent='Chave removida.'};c.append(el('h2',{},'Reflexões com IA'),info,k,sv,rm);
- if(st.get('diario:apikey')){const legacy=el('button',{className:'btn o'},'Usar chave antiga e remover do armazenamento');legacy.onclick=()=>{sessionKey=st.get('diario:apikey')||'';st.del('diario:apikey');legacy.remove();update();msg.textContent='Chave migrada para a sessão.'};c.append(legacy)}
- c.append(el('p',{className:'privacy-note'},'A chave é usada diretamente no navegador, o que não é adequado para fornecer uma chave compartilhada em produção. Use apenas uma chave própria, com limite de gastos. A Anthropic processa os textos enviados.'),msg);box.append(c);
+ const box=$('#ak');box.innerHTML='';const c=el('div',{className:'sec'}),msg=el('p',{className:'mut'});msg.setAttribute('role','status');
+ c.append(el('h2',{},'Reflexões com IA online'),el('p',{className:'mut'},'O diário usa um serviço de IA autenticado pela sua conta. Não é necessário informar uma chave privada. O envio do texto é sempre opcional.'));
+ const status=el('p',{className:'privacy-note'},AI_ENDPOINT?'Verifique a disponibilidade do serviço.':'Serviço aguardando configuração pelo administrador. Você pode salvar seu diário sem IA.');
+ c.append(status);
+ if(AI_ENDPOINT){const check=el('button',{className:'btn o'},'Verificar conexão com a IA');check.onclick=async()=>{check.disabled=true;status.textContent='Verificando…';try{const r=await fetch(AI_ENDPOINT.replace(/\/$/,'')+'/health',{cache:'no-store',signal:AbortSignal.timeout(10000)});const d=await r.json();status.textContent=r.ok&&d.ok?'Serviço online. A disponibilidade do modelo depende da cota de uso.':'Serviço indisponível. Tente mais tarde.'}catch{status.textContent='Não foi possível conectar ao serviço.'}finally{check.disabled=false}};c.append(check)}
+ if(st.get('diario:apikey')){const legacy=el('button',{className:'btn o'},'Remover chave antiga deste aparelho');legacy.onclick=()=>{st.del('diario:apikey');legacy.remove();msg.textContent='Chave antiga removida do navegador.'};c.append(legacy)}
+ c.append(el('p',{className:'mut'},'A IA produz sugestões de reflexão, não diagnósticos ou atendimento psicológico. Em situação de risco imediato procure ajuda presencial.'),msg);box.append(c);
 }
 if(NOCFG)app.innerHTML='<div class="lock"><h1>Configuração pendente</h1><p class="mut" style="text-align:justify">Preencha o arquivo firebase-config.js com os dados do seu projeto Firebase. Veja o README.</p></div>';
 else{
