@@ -1,25 +1,34 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,sendPasswordResetEmail,signOut,updateProfile,deleteUser,reauthenticateWithCredential,EmailAuthProvider} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import {getFirestore,collection,getDocs,doc,setDoc,deleteDoc} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import {getFirestore,collection,getDocs,doc,runTransaction,deleteDoc} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {firebaseConfig} from './firebase-config.js';
 const $=s=>document.querySelector(s),app=$('#app'),mem={};
 const st={get(k){try{return localStorage.getItem(k)}catch(e){return mem[k]??null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){mem[k]=v}},del(k){try{localStorage.removeItem(k)}catch(e){}delete mem[k]}};
-let E={},R={},sel,view=new Date(),mood=0;
+let E={},R={},sel,view=new Date(),mood=0,sessionKey='',page='inicio',busy=false,dirty=false,unlocked=false;
+const theme=st.get('diario:theme');if(['light','dark'].includes(theme))document.documentElement.dataset.theme=theme;
 const pad=n=>String(n).padStart(2,'0'),key=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()),mkey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1);
 const NOCFG=String(firebaseConfig.apiKey).startsWith('COLE');
 let me=null,snap={},auth,db;
-if(!NOCFG){const fb=initializeApp(firebaseConfig);auth=getAuth(fb);db=getFirestore(fb);auth.languageCode='pt'}
+if(!NOCFG){const fb=initializeApp(firebaseConfig);auth=getAuth(fb);db=getFirestore(fb);auth.languageCode='pt-BR'}
 const col=n=>collection(db,'users',me.id,n);
+const stable=o=>JSON.stringify(o,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 async function load(){
-  const [a,b]=await Promise.all([getDocs(col('entries')),getDocs(col('reports'))]);
-  E={};R={};snap={};
-  a.forEach(d=>{E[d.id]=d.data();snap['e'+d.id]=JSON.stringify(d.data())});
-  b.forEach(d=>{R[d.id]=d.data();snap['r'+d.id]=JSON.stringify(d.data())});
+  const uid=me.id;const [a,b]=await Promise.all([getDocs(col('entries')),getDocs(col('reports'))]);
+  if(me?.id!==uid)throw Error('Sessão alterada');E={};R={};snap={};
+  a.forEach(d=>{E[d.id]=d.data();snap['e'+d.id]=stable(d.data())});
+  b.forEach(d=>{R[d.id]=d.data();snap['r'+d.id]=stable(d.data())});
 }
 async function save(){
   const w=[];
-  for(const [m,n,o] of [['e','entries',E],['r','reports',R]])for(const k in o){const j=JSON.stringify(o[k]);if(snap[m+k]!==j)w.push([m+k,j,doc(db,'users',me.id,n,k)])}
-  try{await Promise.all(w.map(([k,j,d])=>setDoc(d,JSON.parse(j)).then(()=>{snap[k]=j})))}catch(e){console.error(e)}
+  for(const [m,n,o] of [['e','entries',E],['r','reports',R]])for(const k in o){const j=stable(o[k]);if(snap[m+k]!==j)w.push([m+k,j,doc(db,'users',me.id,n,k)])}
+  if(w.length>450)throw Error('Importação acima de 450 registros. Divida o backup em arquivos menores antes de importar.');
+  if(!w.length)return;
+  await runTransaction(db,async tx=>{
+    const current=await Promise.all(w.map(([, ,d])=>tx.get(d)));
+    for(let i=0;i<w.length;i++){const [k]=w[i],remote=current[i],actual=remote.exists()?stable(remote.data()):undefined;if(actual!==snap[k])throw Error('Registro alterado em outro aparelho. Recarregue e tente novamente.')}
+    for(const [,j,d] of w)tx.set(d,JSON.parse(j));
+  });
+  for(const [k,j] of w)snap[k]=j;
 }
 const txtOf=e=>e.txt!=null?e.txt:[e.day,e.emo,e.sat,e.ach].filter(Boolean).join('\n\n');
 const IC={lock:'<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
@@ -40,8 +49,9 @@ function authScreen(mode){
   ${nw?'<input id="p2" type="password" autocomplete="new-password" placeholder="Repita a senha">':''}
   <div class="err" id="err"></div><button class="btn" id="go">${nw?'Criar conta':rs?'Enviar link de recuperação':'Entrar'}</button>
   ${mode==='login'?'<button class="mut u" id="a1">Esqueci minha senha</button><button class="mut u" id="a2">Criar conta</button>':'<button class="mut u" id="a1">Voltar</button>'}</div>`;
-  $('#hi').textContent=nw?'Crie sua conta para guardar seu diário na nuvem.':rs?'Informe seu e-mail para receber o link de nova senha.':'Entre para acessar seu diário.';
+  labelInputs();$('#hi').textContent=nw?'Crie sua conta para guardar seu diário na nuvem.':rs?'Informe seu e-mail para receber o link de nova senha.':'Entre para acessar seu diário.';
   $('#a1').onclick=()=>authScreen(mode==='login'?'reset':'login');
+  $('#p1')?.addEventListener('keydown',e=>{if(e.key==='Enter'&&!$('#go').disabled)$('#go').click()});
   if($('#a2'))$('#a2').onclick=()=>authScreen('new');
   $('#go').onclick=async()=>{
     const err=$('#err'),mail=$('#em').value.trim(),n=nw&&$('#nm').value.trim(),a=rs?'':$('#p1').value;err.textContent='';
@@ -52,39 +62,47 @@ function authScreen(mode){
     $('#go').disabled=true;
     try{
       if(rs){await sendPasswordResetEmail(auth,mail);err.textContent='Se este e-mail tiver conta, enviamos o link. Confira também o spam.'}
-      else if(nw){const c=await createUserWithEmailAndPassword(auth,mail,a);await updateProfile(c.user,{displayName:n});if(me)me.name=n}
+      else if(nw){const c=await createUserWithEmailAndPassword(auth,mail,a);await updateProfile(c.user,{displayName:n});if(me){me.name=n}}
       else await signInWithEmailAndPassword(auth,mail,a);
     }catch(e){err.textContent=em(e)}
     if($('#go'))$('#go').disabled=false;
   };
 }
+function labelInputs(){document.querySelectorAll('input[placeholder],textarea[placeholder]').forEach(e=>{if(!e.getAttribute('aria-label'))e.setAttribute('aria-label',e.placeholder)});document.querySelectorAll('.err').forEach(e=>e.setAttribute('role','status'))}
+function clearPrivate(){E={};R={};snap={};sessionKey='';unlocked=false;dirty=false}
+async function exitAccount(){if(busy)return;try{await signOut(auth)}catch{alert('Não foi possível sair. Tente novamente.')}}
 function pinScreen(){
+  clearPrivate();
   const k='diario:pin:'+me.id,has=st.get(k);
   app.innerHTML=`<div class="lock"><div class="ic">${IC.lock}</div><h1>${has?'Desbloquear':'Crie seu PIN'}</h1><p class="mut" id="hi"></p>
   <input id="p1" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN de 6 dígitos">
   ${has?'':'<input id="p2" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Repita o PIN">'}
   <div class="err" id="err"></div><button class="btn" id="go">${has?'Entrar':'Salvar PIN'}</button><button class="mut u" id="so">${has?'Esqueci o PIN (sair da conta)':'Sair'}</button></div>`;
-  $('#hi').textContent=has?'Olá, '+me.name+'.':'Este PIN bloqueia o app neste aparelho. Em outros aparelhos você entra com e-mail e senha.';
-  $('#so').onclick=()=>{st.del(k);signOut(auth)};
-  const go=async()=>{
+  labelInputs();$('#hi').textContent=has?'Olá, '+me.name+'.':'Este PIN bloqueia o app neste aparelho. Em outros aparelhos você entra com e-mail e senha.';
+  $('#so').onclick=()=>{if(has&&!confirm('Sair da conta e redefinir o PIN deste aparelho?'))return;st.del(k);exitAccount()};
+  let tries=0,until=0;const go=async()=>{
+    if($('#go').disabled)return;if(Date.now()<until){$('#err').textContent='Aguarde alguns segundos para tentar novamente.';return}
     const a=$('#p1').value,err=$('#err');
     if(!/^\d{6}$/.test(a)){err.textContent='O PIN precisa ter 6 números.';return}
-    if(has){if(await hash(a)!==has){err.textContent='PIN incorreto.';$('#p1').value='';return}}
-    else{if(a!==$('#p2').value){err.textContent='Os PINs não coincidem.';return}st.set(k,await hash(a))}
-    sel=null;view=new Date();home();
+    $('#go').disabled=true;try{if(has){if(!await verifyPin(a,has)){tries++;if(tries>=5){until=Date.now()+30000;tries=0}err.textContent='PIN incorreto.';$('#p1').value='';$('#go').disabled=false;return}if(!has.startsWith('v2:'))st.set(k,await newPin(a))}
+    else{if(a!==$('#p2').value){err.textContent='Os PINs não coincidem.';$('#go').disabled=false;return}st.set(k,await newPin(a))}
+    await load();unlocked=true;sel=null;view=new Date();page='inicio';home()}
+    catch(e){err.textContent='Não foi possível carregar seu diário. Verifique a conexão e tente novamente.';if($('#go'))$('#go').disabled=false}
   };
   $('#go').onclick=go;$('#p1').onkeydown=e=>{if(e.key==='Enter'&&has)go()};
 }
+async function newPin(p){const salt=crypto.getRandomValues(new Uint8Array(16)),raw=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']),bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},raw,256);return 'v2:'+b64(salt)+':'+b64(new Uint8Array(bits))}
+async function verifyPin(p,v){if(!v.startsWith('v2:'))return await hash(p)===v;const [,salt,expected]=v.split(':'),raw=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']),bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:ub(salt),iterations:250000,hash:'SHA-256'},raw,256);return b64(new Uint8Array(bits))===expected}
 function delScreen(){
   app.innerHTML=`<div class="lock"><div class="ic">${IC.lock}</div><h1>Excluir conta</h1><p class="mut" id="hi" style="text-align:justify;max-width:260px;margin:0 auto"></p><input id="p1" type="password" autocomplete="current-password" placeholder="Senha da conta"><div class="err" id="err"></div><button class="btn" id="go">Excluir definitivamente</button><button class="mut u" id="sw">Cancelar</button></div>`;
-  $('#hi').textContent='Isso apaga para sempre a conta '+me.email+' e todo o seu diário na nuvem. Digite a senha da conta para confirmar.';
-  $('#sw').onclick=()=>home();
+  labelInputs();$('#hi').textContent='Isso apaga para sempre a conta '+me.email+' e todo o seu diário na nuvem. Digite a senha da conta para confirmar.';
+  $('#sw').onclick=()=>{page='conta';home()};
   $('#go').onclick=async()=>{
     const err=$('#err'),u=auth.currentUser;$('#go').disabled=true;
     try{
       await reauthenticateWithCredential(u,EmailAuthProvider.credential(u.email,$('#p1').value));
       for(const n of ['entries','reports']){const q=await getDocs(col(n));await Promise.all(q.docs.map(d=>deleteDoc(d.ref)))}
-      st.del('diario:pin:'+me.id);await deleteUser(u);
+      st.del('diario:pin:'+me.id);st.del('diario:apikey');clearPrivate();await deleteUser(u);
     }catch(e){err.textContent=em(e);$('#go').disabled=false}
   };
 }
@@ -93,25 +111,49 @@ function accountCard(){
   const c=el('div',{className:'sec'}),msg=el('p',{className:'mut',style:'margin:8px 0 0'});
   c.append(el('h2',0,'Conta'),el('p',{className:'mut'},me.email));
   const so=el('button',{className:'btn o'},'Sair'),dl=el('button',{className:'btn o'},'Excluir conta e dados');
-  so.onclick=()=>{st.del('diario:pin:'+me.id);signOut(auth)};dl.onclick=delScreen;c.append(so,dl);
+  so.onclick=()=>{if(leave())exitAccount()};dl.classList.add('danger');dl.onclick=()=>{if(leave())delScreen()};c.append(so,dl);
   if(st.get('diario:e')){
     const lg=el('button',{className:'btn o'},'Importar diário antigo deste aparelho');
-    lg.onclick=async()=>{try{const e=JSON.parse(st.get('diario:e')||'{}'),r=JSON.parse(st.get('diario:r')||'{}');mergeE(e);Object.assign(R,r);await save();cal();editor();showAn();monthly();msg.textContent='Diário antigo importado ✓ ('+Object.keys(e).length+' dias)'}catch(x){msg.textContent='Não foi possível importar.'}};
+    lg.onclick=async()=>{if(busy||!confirm('Importar registros antigos que ainda não existem nesta conta?'))return;busy=true;const oldE={...E},oldR={...R};try{const e=JSON.parse(st.get('diario:e')||'{}'),r=JSON.parse(st.get('diario:r')||'{}');mergeE(e);mergeReports(r);await save();refresh();msg.textContent='Importação concluída. Registros existentes foram preservados.'}catch(x){E=oldE;R=oldR;msg.textContent='Não foi possível importar: '+x.message}finally{busy=false}};
     c.append(lg);
   }
   c.append(msg);box.append(el('hr'),c);
 }
 
+const NAV={inicio:['Início','<svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/></svg>'],diario:['Diário',IC.book],evolucao:['Evolução','<svg viewBox="0 0 24 24"><path d="M3 18h18M5 14l5-5 4 3 5-8"/></svg>'],conta:['Ajustes','<svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg>']};
+const datestr=k=>new Date(k+'T12:00:00').toLocaleDateString('pt-BR',{day:'numeric',month:'short'});
+function leave(){return !busy&&(!dirty||confirm('Você tem alterações não salvas. Deseja descartá-las?'))}
+function changePage(next){if(next===page)return;if(!leave())return;if(dirty){dirty=false;editor()}page=next;document.querySelectorAll('[data-panel]').forEach(x=>x.hidden=x.dataset.panel!==next);document.querySelectorAll('[data-nav]').forEach(x=>{if(x.dataset.nav===next)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});$('#title').textContent=next==='inicio'?'Seu espaço de cuidado':NAV[next][0];window.scrollTo(0,0)}
+function selectDay(k){if(!leave())return;dirty=false;sel=k;view=new Date(k+'T12:00:00');cal();editor();showAn();monthly();changePage('diario')}
+function refresh(){cal();editor();showAn();monthly();dashboard();labelInputs()}
 function home(){
   sel=sel||key(new Date());
-  app.innerHTML=`<div class="row"><h1>Diário Terapia</h1><button class="ic" id="lk" aria-label="Bloquear">${IC.lock}</button></div>
-  <div class="sec"><div class="row"><button id="pv" class="ic" aria-label="Mês anterior"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="mt" style="text-transform:capitalize"></h2><button id="nx" class="ic" aria-label="Próximo mês"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div><div class="cal" id="cal"></div></div>
-  <hr><div class="sec" id="ed"></div><div id="an"></div><div id="mr"></div><div id="bk"></div><div id="ak"></div><div id="ac"></div>
-  <p class="mut" style="margin-top:32px;text-align:justify">Este app oferece reflexões de apoio e não substitui um psicólogo ou psiquiatra. Em crise, ligue 188 (CVV, 24 h).</p>`;
-  $('#lk').onclick=pinScreen;
-  $('#pv').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()-1,1);cal();monthly()};
-  $('#nx').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()+1,1);cal();monthly()};
-  cal();editor();showAn();monthly();backup();apiCard();accountCard();
+  app.innerHTML=`<div class="shell"><aside class="side"><div class="brand"><span class="brand-mark">${IC.book}</span>Diário Terapia</div>
+  <nav class="nav" aria-label="Navegação principal">${Object.entries(NAV).map(([k,[n,i]])=>`<button data-nav="${k}">${i}<span>${n}</span></button>`).join('')}</nav><div class="side-foot"><p class="mut">Seu diário, no seu ritmo.</p><button class="btn o" id="sideLock">Bloquear diário</button></div></aside>
+  <main class="main"><header class="row top"><div><h1 id="title"></h1><p class="mut" id="welcome"></p></div><button class="ic" id="lk" aria-label="Bloquear diário">${IC.lock}</button></header>
+  <section class="panel" data-panel="inicio" id="dash"></section>
+  <section class="panel" data-panel="diario" hidden><div class="journal-grid"><div class="sec"><div class="row"><button id="pv" class="ic" aria-label="Mês anterior"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="mt" style="text-transform:capitalize"></h2><button id="nx" class="ic" aria-label="Próximo mês"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div><div class="cal" id="cal"></div><button class="btn o" id="today">Voltar para hoje</button></div><div class="editor-stack"><div class="sec" id="ed"></div><div id="an"></div></div></div></section>
+  <section class="panel" data-panel="evolucao" hidden><div class="sec"><div class="row"><button class="ic" id="mp" aria-label="Mês anterior">‹</button><h2 id="monthLabel"></h2><button class="ic" id="mn" aria-label="Próximo mês">›</button></div><div id="trend"></div></div><div id="mr"></div></section>
+  <section class="panel" data-panel="conta" hidden><div class="settings-grid"><div><div id="ac"></div><div id="themeCard" class="sec"><h2>Aparência</h2><label class="label" for="themeChoice">Tema</label><select id="themeChoice"><option value="auto">Sistema</option><option value="light">Claro</option><option value="dark">Escuro</option></select></div></div><div><div id="ak"></div><div id="bk"></div></div></div><div class="sec"><h2>Privacidade</h2><p class="mut">O diário fica no Firebase da aplicação. O acesso é vinculado à sua conta; os responsáveis pela infraestrutura podem ter acesso aos dados. Não há criptografia de ponta a ponta. O PIN é uma barreira local, não criptografia. As análises são opcionais e enviam o texto selecionado à Anthropic. Não compartilhe chaves ou backups.</p></div></section>
+  <p class="footnote">O Diário Terapia é um espaço de reflexão e não substitui acompanhamento psicológico ou psiquiátrico. Em situação de risco imediato, procure atendimento de emergência.</p></main></div>`;
+  const current=page;page='';changePage(current);
+  $('#welcome').textContent='Olá, '+me.name+'. '+new Date().toLocaleDateString('pt-BR',{day:'numeric',month:'long'});
+  document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>changePage(b.dataset.nav));
+  $('#lk').onclick=$('#sideLock').onclick=()=>{if(leave())pinScreen()};
+  const shift=n=>{if(busy)return;view=new Date(view.getFullYear(),view.getMonth()+n,1);cal();monthly()};
+  $('#pv').onclick=$('#mp').onclick=()=>shift(-1);$('#nx').onclick=$('#mn').onclick=()=>shift(1);
+  $('#today').onclick=()=>selectDay(key(new Date()));
+  $('#themeChoice').value=st.get('diario:theme')||'auto';$('#themeChoice').onchange=e=>{const v=e.target.value;st.set('diario:theme',v);if(v==='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=v};
+  refresh();backup();apiCard();accountCard();labelInputs();
+}
+function moodChart(box,days){box.innerHTML='';if(!days.length){box.append(el('p',{className:'mut',style:'margin-top:12px'},'Ainda não há registros de humor neste período.'));return}
+ const chart=el('div',{className:'chart'});for(const k of days){const v=Number(E[k]?.mood)||0;const b=el('div',{className:'bar'}),tr=el('div',{className:'bar-track'}),f=el('div',{className:'bar-fill'});f.style.height=Math.max(0,Math.min(v,5))*20+'%';tr.append(f);b.append(el('strong',{},v?v+'/5':'—'),tr,el('span',{},k.slice(8)));b.setAttribute('aria-label',datestr(k)+': '+(v?MN[v-1]:'sem humor'));chart.append(b)}box.append(chart)}
+function dashboard(){
+ const box=$('#dash');box.innerHTML='';const days=Object.keys(E).sort().reverse(),month=days.filter(k=>k.startsWith(mkey(new Date()))),moods=month.map(k=>Number(E[k].mood)).filter(v=>v>=1&&v<=5);
+ const hero=el('div',{className:'hero'});hero.append(el('h2',{},'Um momento para você'),el('p',{},'Reserve alguns minutos para registrar como se sente e refletir sobre o seu dia.'));const b=el('button',{className:'btn'},E[key(new Date())]?'Ver registro de hoje':'Escrever no diário');b.onclick=()=>selectDay(key(new Date()));hero.append(b);box.append(hero);
+ const stats=el('div',{className:'stats'});for(const [label,value] of [['Registros neste mês',month.length],['Humor médio',moods.length?(moods.reduce((a,b)=>a+b,0)/moods.length).toFixed(1).replace('.',',')+'/5':'—'],['Total de registros',days.length]]){const c=el('div',{className:'stat'});c.append(el('span',{className:'mut'},label),el('strong',{},value));stats.append(c)}box.append(stats);
+ const trend=el('div',{className:'sec'});trend.append(el('h2',{},'Últimos registros de humor'));const graph=el('div');moodChart(graph,days.slice(0,7).reverse());trend.append(graph);box.append(trend);
+ const recent=el('div',{className:'sec'});recent.append(el('h2',{},'Histórico recente'));const items=el('div',{className:'recent'});if(!days.length)items.append(el('p',{className:'mut'},'Seu primeiro registro aparecerá aqui.'));for(const k of days.slice(0,5)){const btn=el('button');btn.append(el('span',{},datestr(k)),el('span',{className:'mut'},MN[(E[k].mood||0)-1]||'Sem humor'),el('span',{},'›'));btn.onclick=()=>selectDay(k);items.append(btn)}recent.append(items);box.append(recent);
 }
 function cal(){
   const y=view.getFullYear(),m=view.getMonth(),c=$('#cal'),tk=key(new Date());
@@ -121,47 +163,45 @@ function cal(){
   for(let d=1,n=new Date(y,m+1,0).getDate();d<=n;d++){
     const k=y+'-'+pad(m+1)+'-'+pad(d),b=el('button',{className:'d'+(k===sel?' sel':'')+(k===tk?' t':'')},d);
     if(E[k])b.append(el('i'));
-    b.onclick=()=>{sel=k;cal();editor();showAn()};c.append(b);
+    b.setAttribute('aria-label',datestr(k)+(E[k]?', com registro':''));b.setAttribute('aria-pressed',String(k===sel));b.onclick=()=>selectDay(k);c.append(b);
   }
 }
 
-function mergeE(src){for(const k in src){const c=E[k];if(c&&(c.locked||c.an))continue;E[k]=src[k];if(src[k].an)E[k].locked=true}}
+function mergeE(src){if(!src||typeof src!=='object'||Array.isArray(src))throw Error('Backup inválido');for(const [k,x] of Object.entries(src)){if(!/^\d{4}-\d{2}-\d{2}$/.test(k)||!x||typeof x!=='object')throw Error('Entrada inválida');if(!E[k])E[k]={...x,...(x.an?{locked:true}:{})}}}
+function mergeReports(src){if(!src||typeof src!=='object'||Array.isArray(src))throw Error('Backup inválido');for(const [k,x] of Object.entries(src)){if(!/^\d{4}-\d{2}$/.test(k)||!x||typeof x!=='object')throw Error('Relatório inválido');if(!R[k])R[k]=x}}
+
 function editor(){
-  const e=E[sel]||{},box=$('#ed');mood=e.mood||0;const lk=!!(e.locked||e.an);
-  const dt=new Date(sel+'T12:00:00').toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'});
-  box.innerHTML='';
-  const h=el('h2',{style:'text-transform:capitalize'},dt),mv=el('div',{className:'moods'});
-  MN.forEach((n,i)=>{const b=el('button',{title:n,className:mood===i+1?'on':''});b.innerHTML=face(i);b.style.setProperty('--c',COL[i]);
-    b.onclick=()=>{if(lk)return;mood=mood===i+1?0:i+1;[...mv.children].forEach((c,j)=>c.className=mood===j+1?'on':'')};mv.append(b)});
-  const ta=el('textarea',{placeholder:'Como foi o seu dia? Escreva tudo: o que aconteceu, o que sentiu, o que te deixou satisfeito(a) e suas conquistas.',value:txtOf(e),readOnly:lk});
-  const sv=el('button',{className:'btn'},'Salvar o dia'),cn=el('button',{className:'btn o',style:'display:none'},'Cancelar'),msg=el('p',{className:'mut',style:'min-height:1.3em;margin:8px 0 0'});
-  if(lk){sv.style.display='none';msg.textContent='Este dia já foi salvo e analisado e não pode mais ser editado.'}
-  box.append(h,mv,ta,sv,cn,msg);
-  let armed=false;
-  const reset=()=>{armed=false;sv.textContent='Salvar o dia';cn.style.display='none'};
-  cn.onclick=()=>{reset();msg.textContent=''};
-  sv.onclick=async()=>{
-    const t=ta.value.trim();if(!t){msg.textContent='Escreva sobre o seu dia primeiro.';return}
-    if(!armed){armed=true;sv.textContent='Confirmar e salvar';cn.style.display='block';msg.textContent='Atenção: só é possível fazer uma análise por dia. Depois que a análise for gerada, este dia não poderá mais ser editado.';return}
-    reset();
-    const o={mood,txt:t};E[sel]=o;save();cal();
-    sv.disabled=true;msg.textContent='Dia salvo. Analisando…';
-    try{o.an=await analyze(o,dt);o.locked=true;E[sel]=o;save();editor();showAn();return}
-    catch(x){msg.textContent=x.message==='nokey'?'Dia salvo, mas a análise não foi feita: adicione sua chave da API no fim da página. O dia continua editável.':'Dia salvo, mas a análise falhou: '+x.message+' O dia continua editável; toque em Salvar para tentar de novo.'}
-    sv.disabled=false;showAn();
-  };
+ const date=sel,e=E[date]||{},box=$('#ed');mood=e.mood||0;const lk=!!(e.locked||e.an);
+ const dt=new Date(date+'T12:00:00').toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'});box.innerHTML='';
+ const h=el('h2',{style:'text-transform:capitalize'},dt),mv=el('div',{className:'moods'});
+ MN.forEach((n,i)=>{const b=el('button',{title:n,className:mood===i+1?'on':'',disabled:lk});b.innerHTML=face(i);b.append(el('span',{},n));b.style.setProperty('--c',COL[i]);b.setAttribute('aria-pressed',String(mood===i+1));b.onclick=()=>{if(lk||busy)return;mood=mood===i+1?0:i+1;dirty=true;[...mv.children].forEach((c,j)=>{c.className=mood===j+1?'on':'';c.setAttribute('aria-pressed',String(mood===j+1))})};mv.append(b)});
+ const ta=el('textarea',{placeholder:'Como foi seu dia? Escreva o que aconteceu, como se sentiu e o que gostaria de lembrar.',value:txtOf(e),readOnly:lk});ta.setAttribute('aria-label','Registro do dia');ta.oninput=()=>dirty=true;
+ const sv=el('button',{className:'btn'},'Salvar registro'),ai=el('button',{className:'btn o'},'Salvar e analisar com IA'),msg=el('p',{className:'mut'});msg.setAttribute('role','status');
+ box.append(h,el('p',{className:'mut'},'Como você está se sentindo?'),mv,el('p',{className:'label'},'Seu diário'),ta);
+ if(lk){msg.textContent='Registro analisado e bloqueado para edição.';box.append(msg);return}box.append(sv,ai,msg);
+ async function persist(analyzeNow){
+  if(busy)return;const t=ta.value.trim();if(!t){msg.textContent='Escreva sobre seu dia primeiro.';return}
+  if(analyzeNow&&!sessionKey){msg.textContent='Ative a chave de IA nos Ajustes antes de analisar.';return}
+  if(analyzeNow&&!confirm('A análise enviará este texto e o humor à Anthropic. Se for concluída, o registro será bloqueado. Deseja continuar?'))return;
+  const o={...e,mood,txt:t},previous=E[date];busy=true;sv.disabled=ai.disabled=true;ta.readOnly=true;msg.textContent='Salvando…';
+  try{E[date]=o;await save();dirty=false;cal();dashboard();monthly();msg.textContent='Registro salvo na nuvem.';
+   if(analyzeNow){msg.textContent='Analisando…';const analysis=await analyze(o,dt);if(typeof analysis?.analise!=='string'||!analysis.analise.trim()||!Array.isArray(analysis.dicas)||!analysis.dicas.every(x=>typeof x==='string'))throw Error('Resposta de IA inválida.');const final={...o,an:analysis,locked:true};E[date]=final;try{await save()}catch(err){E[date]=o;throw err}editor();showAn();dashboard()}
+  }catch(err){if(!snap['e'+date]||snap['e'+date]!==stable(o)){if(previous)E[date]=previous;else delete E[date];dirty=true;msg.textContent='Não foi possível confirmar o salvamento. Verifique a conexão e tente novamente.'}else msg.textContent='Registro salvo. A análise não foi concluída; ele continua editável. '+(err.message||'');}
+  finally{busy=false;sv.disabled=ai.disabled=false;ta.readOnly=false}
+ }
+ sv.onclick=()=>persist(false);ai.onclick=()=>persist(true);
 }
 const SYS='Você é um(a) assistente de apoio emocional com base em psicologia (TCC, psicologia positiva, mindfulness): acolhedor(a), honesto(a) e direto(a), sem julgamento e sem bajular. Escreva em português do Brasil, falando com a pessoa em "você". Não faça diagnósticos; você não substitui terapia. Se houver sinais de risco (autolesão, desesperança grave), acolha e recomende ajuda profissional e o CVV (188). Responda SOMENTE com JSON válido, sem markdown.';
 const MODEL='claude-sonnet-5-5';
 async function ask(p){
-  const k=st.get('diario:apikey');if(!k)throw new Error('nokey');
+  const k=sessionKey;if(!k)throw new Error('nokey');
   const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':k,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:MODEL,max_tokens:1500,system:SYS,messages:[{role:'user',content:p}]})});
   if(!r.ok){let m='';try{m=((await r.json()).error||{}).message||''}catch(e){}if(/credit balance/i.test(m))throw new Error('Saldo de créditos da API insuficiente. Adicione créditos em console.anthropic.com → Billing.');throw new Error('Erro '+r.status+(m?' — '+m:''))}
   const d=await r.json(),t=d.content.map(c=>c.text||'').join('');
   try{return JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1))}catch(e){throw new Error('A IA respondeu em formato inesperado. Tente novamente.')}
 }
 const analyze=(o,dt)=>ask(`Analise este dia de diário (${dt}). Humor (1-5): ${o.mood||'não informado'}.\n\n${o.txt}\n\nSeja breve. Avalie com honestidade se as atitudes da pessoa ajudaram ou não.\nJSON: {"analise":"análise crítica curta, no máximo 3 frases","dicas":["3 dicas práticas e curtas de como o dia poderia ter sido melhor"]}`);
-function list(t,a){const f=document.createDocumentFragment();if(!a||!a.length)return f;f.append(el('h3',0,t));const u=el('ul');a.forEach(x=>u.append(el('li',0,x)));f.append(u);return f}
+function list(t,a){const f=document.createDocumentFragment();if(!Array.isArray(a)||!a.length)return f;f.append(el('h3',0,t));const u=el('ul');a.forEach(x=>u.append(el('li',0,x)));f.append(u);return f}
 function para(t,x){const f=document.createDocumentFragment();if(!x)return f;f.append(el('h3',0,t),el('p',0,x));return f}
 function showAn(){
   const b=$('#an'),a=(E[sel]||{}).an;b.innerHTML='';if(!a)return;
@@ -171,7 +211,7 @@ function showAn(){
 }
 
 function monthly(){
-  const mk=mkey(view),box=$('#mr');box.innerHTML='';
+  const mk=mkey(view),box=$('#mr');box.innerHTML='';$('#monthLabel').textContent=view.toLocaleDateString('pt-BR',{month:'long',year:'numeric'});moodChart($('#trend'),Object.keys(E).filter(k=>k.startsWith(mk)).sort());
   const days=Object.keys(E).filter(k=>k.startsWith(mk)).sort();if(!days.length)return;
   const c=el('div',{className:'sec rep'}),out=el('div'),ms=days.map(k=>E[k].mood).filter(Boolean);
   c.append(el('h2',0,'Relatório do mês'));
@@ -180,11 +220,11 @@ function monthly(){
   const draw=r=>{out.innerHTML='';if(r)out.append(para('Visão geral',r.resumo),list('Padrões',r.padroes),list('Destaques',r.destaques),list('Pontos de atenção',r.atencao),list('Conselhos para o próximo mês',r.conselhos),para('Meta sugerida',r.meta))};
   draw(R[mk]);
   btn.onclick=async()=>{
-    btn.disabled=true;btn.textContent='Gerando…';
+    if(busy)return;if(!sessionKey){out.append(el('p',{className:'err'},'Ative sua chave de IA em Ajustes.'));return}if(!confirm('O texto dos registros deste mês será enviado à Anthropic para gerar o relatório. Continuar?'))return;busy=true;btn.disabled=true;btn.textContent='Gerando…';
     const txt=days.map(k=>`${k} | humor ${E[k].mood||'?'} | ${txtOf(E[k])}`).join('\n').slice(0,14000);
-    try{const x=await ask(`Faça o relatório mensal (${mk}) com estas entradas:\n${txt}\n\nJSON: {"resumo":"3-4 frases","padroes":["padrões emocionais e de comportamento, gatilhos, evolução"],"destaques":["conquistas e bons momentos"],"atencao":["pontos que, na psicologia, merecem cuidado"],"conselhos":["4 conselhos práticos"],"meta":"uma meta simples para o próximo mês"}`);R[mk]=x;save();draw(x);btn.textContent='Gerar novamente'}
+    try{const x=await ask(`Faça o relatório mensal (${mk}) com estas entradas:\n${txt}\n\nJSON: {"resumo":"3-4 frases","padroes":["padrões emocionais e de comportamento, gatilhos, evolução"],"destaques":["conquistas e bons momentos"],"atencao":["pontos que, na psicologia, merecem cuidado"],"conselhos":["4 conselhos práticos"],"meta":"uma meta simples para o próximo mês"}`);if(typeof x?.resumo!=='string'||!x.resumo.trim())throw Error('Resposta de IA inválida.');const prev=R[mk];R[mk]=x;try{await save()}catch(err){if(prev)R[mk]=prev;else delete R[mk];throw err}draw(x);btn.textContent='Gerar novamente'}
     catch(e){out.innerHTML='';out.append(el('p',{className:'err'},e.message==='nokey'?'Adicione sua chave da API no fim da página.':'Falha: '+e.message));btn.textContent='Tentar de novo'}
-    btn.disabled=false;
+    busy=false;btn.disabled=false;
   };
   c.append(btn,out);box.append(el('hr'),c);
 }
@@ -192,7 +232,7 @@ function monthly(){
 const b64=u=>{let s='';for(const x of u)s+=String.fromCharCode(x);return btoa(s)},ub=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function kdf(pw,salt){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
 async function enc(obj,pw){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),k=await kdf(pw,salt),ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(obj)));return JSON.stringify({app:'diario-terapia',v:1,salt:b64(salt),iv:b64(iv),data:b64(new Uint8Array(ct))})}
-async function dec(txt,pw){const o=JSON.parse(txt);if(o.app!=='diario-terapia')throw 0;const k=await kdf(pw,ub(o.salt)),pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:ub(o.iv)},k,ub(o.data));return JSON.parse(new TextDecoder().decode(pt))}
+async function dec(txt,pw){const o=JSON.parse(txt);if(o.app!=='diario-terapia'||o.v!==1)throw 0;const k=await kdf(pw,ub(o.salt)),pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:ub(o.iv)},k,ub(o.data));return JSON.parse(new TextDecoder().decode(pt))}
 function backup(){
   const box=$('#bk');box.innerHTML='';
   const c=el('div',{className:'sec'}),msg=el('p',{className:'mut',style:'margin:8px 0 0'});
@@ -201,41 +241,36 @@ function backup(){
   const ex=el('button',{className:'btn'},'Exportar'),im=el('button',{className:'btn o'},'Importar'),fi=el('input',{type:'file',accept:'.json,application/json'});fi.style.display='none';
   const ok=()=>{if(pw.value.length<8){msg.textContent='A senha do backup precisa ter pelo menos 8 caracteres.';return false}return true};
   ex.onclick=async()=>{
-    if(!ok())return;msg.textContent='Criptografando…';
+    if(busy||!ok())return;busy=true;msg.textContent='Criptografando…';
     try{const txt=await enc({E,R,name:me.name},pw.value),a=document.createElement('a');
       a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download='diario-terapia-backup-'+key(new Date())+'.json';
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);msg.textContent='Backup exportado ✓'}
-    catch(e){msg.textContent='Não foi possível exportar.'}
+    catch(e){msg.textContent='Não foi possível exportar.'}finally{busy=false;pw.value=''}
   };
-  im.onclick=()=>{if(ok())fi.click()};
+  im.onclick=()=>{if(!busy&&ok())fi.click()};
   fi.onchange=async()=>{
-    const f=fi.files[0];if(!f)return;msg.textContent='Descriptografando…';
-    try{const o=await dec(await f.text(),pw.value);mergeE(o.E||{});Object.assign(R,o.R||{});
-      save();cal();editor();showAn();monthly();msg.textContent='Backup importado ✓ ('+Object.keys(o.E||{}).length+' dias)'}
-    catch(e){msg.textContent='Senha incorreta ou arquivo inválido.'}
-    fi.value='';
+    const f=fi.files[0];if(!f||busy)return;busy=true;const oldE={...E},oldR={...R};msg.textContent='Descriptografando…';
+    try{const o=await dec(await f.text(),pw.value);mergeE(o.E||{});mergeReports(o.R||{});
+      await save();refresh();msg.textContent='Backup importado. Registros existentes foram preservados.'}
+    catch(e){E=oldE;R=oldR;msg.textContent='Não foi possível importar. Confira a senha, o arquivo e a conexão.'}
+    finally{busy=false;fi.value='';pw.value=''}
   };
   c.append(pw,ex,im,fi,msg);box.append(el('hr'),c);
 }
 function apiCard(){
-  const box=$('#ak');box.innerHTML='';
-  const c=el('div',{className:'sec'}),msg=el('p',{className:'mut',style:'margin:8px 0 0'}),has=()=>st.get('diario:apikey')?'Chave salva ✓ (cole outra para trocar)':'sk-ant-...';
-  const info=el('p',{className:'mut',style:'text-align:justify'}),upd=()=>{info.textContent=st.get('diario:apikey')?'Análise ativada ✓ Há uma chave salva neste aparelho. Cole outra abaixo só se quiser trocá-la.':'Para ativar a análise, cole sua chave da API da Anthropic. Ela fica salva só neste aparelho e é enviada apenas à Anthropic.'};upd();c.append(el('h2',0,'Análise por IA'),info);
-  const k=el('input',{type:'password',placeholder:has(),autocomplete:'off'}),sv=el('button',{className:'btn'},'Salvar chave'),rm=el('button',{className:'btn o'},'Remover chave');
-  sv.onclick=()=>{const v=k.value.trim();if(!v.startsWith('sk-ant-')){msg.textContent='Chave inválida.';return}st.set('diario:apikey',v);k.value='';k.placeholder=has();upd();msg.textContent='Chave salva ✓'};
-  rm.onclick=()=>{st.del('diario:apikey');k.placeholder=has();upd();msg.textContent='Chave removida.'};
-  c.append(k,sv,rm,msg);box.append(el('hr'),c);
+ const box=$('#ak');box.innerHTML='';const c=el('div',{className:'sec'}),msg=el('p',{className:'mut'}),info=el('p',{className:'mut'});msg.setAttribute('role','status');
+ const update=()=>{info.textContent=sessionKey?'Chave ativa nesta sessão. Ela será esquecida ao bloquear, sair ou recarregar.':'A análise é opcional. Informe sua chave Anthropic para usar nesta sessão. O texto só é enviado após confirmação.'};
+ const k=el('input',{type:'password',placeholder:'Chave da API (sk-ant-…) ',autocomplete:'off'}),sv=el('button',{className:'btn'},'Ativar nesta sessão'),rm=el('button',{className:'btn o'},'Desativar chave');update();
+ sv.onclick=()=>{const v=k.value.trim();if(!v.startsWith('sk-ant-')){msg.textContent='Chave inválida.';return}sessionKey=v;st.del('diario:apikey');k.value='';update();msg.textContent='Chave ativada.'};
+ rm.onclick=()=>{sessionKey='';st.del('diario:apikey');update();msg.textContent='Chave removida.'};c.append(el('h2',{},'Reflexões com IA'),info,k,sv,rm);
+ if(st.get('diario:apikey')){const legacy=el('button',{className:'btn o'},'Usar chave antiga e remover do armazenamento');legacy.onclick=()=>{sessionKey=st.get('diario:apikey')||'';st.del('diario:apikey');legacy.remove();update();msg.textContent='Chave migrada para a sessão.'};c.append(legacy)}
+ c.append(el('p',{className:'privacy-note'},'A chave é usada diretamente no navegador, o que não é adequado para fornecer uma chave compartilhada em produção. Use apenas uma chave própria, com limite de gastos. A Anthropic processa os textos enviados.'),msg);box.append(c);
 }
 if(NOCFG)app.innerHTML='<div class="lock"><h1>Configuração pendente</h1><p class="mut" style="text-align:justify">Preencha o arquivo firebase-config.js com os dados do seu projeto Firebase. Veja o README.</p></div>';
 else{
   app.innerHTML='<div class="lock"><p class="mut">Carregando…</p></div>';
-  onAuthStateChanged(auth,async u=>{
-    if(!u){me=null;E={};R={};authScreen('login');return}
-    me={id:u.uid,name:u.displayName||u.email.split('@')[0],email:u.email};
-    app.innerHTML='<div class="lock"><p class="mut">Carregando seu diário…</p></div>';
-    try{await load();pinScreen()}
-    catch(e){app.innerHTML='<div class="lock"><p class="mut" id="le"></p><button class="btn" id="rt">Tentar de novo</button><button class="mut u" id="so">Sair</button></div>';
-      $('#le').textContent='Não foi possível carregar seu diário ('+(e.code||e.message)+'). Verifique a internet e as regras do Firestore.';
-      $('#rt').onclick=()=>location.reload();$('#so').onclick=()=>signOut(auth)}
+  onAuthStateChanged(auth,async u=>{busy=false;
+    if(!u){me=null;clearPrivate();authScreen('login');return}
+    me={id:u.uid,name:u.displayName||u.email.split('@')[0],email:u.email};pinScreen();
   });
 }

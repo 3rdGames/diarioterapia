@@ -1,33 +1,47 @@
-# Diário Terapia
+# Diário Terapia — v2
 
-Diário minimalista com análise por IA, login por e-mail e senha, recuperação de senha e diário salvo na nuvem (Firebase).
+Diário pessoal responsivo em português brasileiro. A versão v2 mantém o Firebase existente e os documentos em `users/{uid}/entries/{YYYY-MM-DD}` e `users/{uid}/reports/{YYYY-MM}`. Não há migração destrutiva nem alteração de configuração de produção.
 
-## 1. Criar o projeto no Firebase
+## Funcionalidades
 
-1. Acesse https://console.firebase.google.com e crie um projeto (pode desativar o Google Analytics).
-2. Em **Configurações do projeto → Seus apps**, adicione um app **Web** (`</>`), copie o bloco `firebaseConfig` e cole em `firebase-config.js`.
-3. **Authentication → Começar → Método de login**: ative **E-mail/senha**.
-4. **Authentication → Configurações → Domínios autorizados**: adicione `SEU-USUARIO.github.io`.
-5. **Authentication → Modelos (Templates)**: em *Redefinição de senha*, altere o idioma para Português (Brasil) se quiser.
-6. **Firestore Database → Criar banco de dados**: modo de produção, região `southamerica-east1` (São Paulo).
-7. **Firestore → Regras**: cole o conteúdo de `firestore.rules` e publique. Elas garantem que cada pessoa leia e escreva só os próprios dados.
+- Cadastro, login por e-mail e senha, recuperação de senha e PIN local de seis dígitos.
+- Início com resumo de registros, humor médio e histórico; diário com calendário e cinco humores; evolução mensal com gráfico e relatório opcional.
+- Salvar sem IA; análises diárias e mensais com consentimento explícito antes do envio à Anthropic. Dias analisados ficam bloqueados.
+- Backup AES-GCM com PBKDF2, compatível com o formato v1. Importação de backup e diário local antigo não substitui registros já existentes.
+- Tema claro, escuro ou do sistema; instalação pelo menu do navegador; interface adaptativa.
+- Conta, saída e exclusão com reautenticação.
 
-## 2. Publicar no GitHub Pages
+## Segurança e privacidade
 
-Envie todos os arquivos para a raiz do repositório e ative **Settings → Pages → Deploy from a branch → main → / (root)**.
+- Configuração pública do Firebase Web não é uma credencial de administrador. As regras precisam estar publicadas no Firestore para limitar acesso ao UID autenticado. Não armazene chaves privadas no repositório.
+- PIN local com PBKDF2 e sal aleatório, migração automática de hash legado após PIN correto, limitação local de tentativas. O PIN é uma proteção de interface, não um mecanismo de autenticação do servidor nem criptografia dos registros.
+- A chave Anthropic é mantida somente na memória desta sessão; a antiga chave local pode ser migrada explicitamente ou removida. A chave pode ser vista pelo próprio navegador. Não distribua chave compartilhada. Para produção multiusuário, use um serviço autenticado no backend, sem armazenar chaves nos clientes; configure quotas e políticas de retenção.
+- Textos enviados voluntariamente à IA são processados pela Anthropic. A versão mantém o identificador de modelo configurado anteriormente; confirme sua disponibilidade com a conta usada antes do lançamento.
+- O armazenamento do diário no Firestore não tem criptografia de ponta a ponta. Administradores do projeto podem acessar registros. Não declare conformidade integral com a LGPD sem avaliação jurídica/técnica e política de privacidade adequada ao uso real.
+- Escritas usam transações para detectar versões conflitantes entre dispositivos. A interface não afirma sucesso se o servidor rejeitar a operação. A importação é limitada a 450 documentos alterados por transação; backups maiores precisam de processo de importação em lotes.
+- CSP limita origens de scripts e conexões; não há analytics novo. Bibliotecas Firebase são carregadas de CDN; a versão v2 demanda conexão para autenticar/sincronizar, não oferece funcionamento offline.
+- Exclusão é irreversível e exige senha. Se ocorrer uma falha de rede durante o processo, parte dos documentos pode ser excluída antes da conta; repita após verificar a conexão. Backups baixados e dados já enviados a terceiros não são apagados automaticamente.
+- O app não é atendimento clínico nem oferece diagnósticos.
 
-## 3. Como funciona
+## Testar
 
-- Cadastro e login com e-mail e senha (mínimo de 8 caracteres). "Esqueci minha senha" envia um link por e-mail.
-- Depois de entrar, cada aparelho pede um **PIN de 6 dígitos** local, que bloqueia o app. Se esquecer o PIN, saia da conta e entre de novo.
-- O diário fica no Firestore e sincroniza entre aparelhos. Sair da conta não apaga nada da nuvem. **Excluir conta e dados** exige a senha e apaga tudo.
-- **Importar diário antigo deste aparelho** (seção Conta) traz as entradas da versão antiga, que ficavam só no navegador.
-- A **chave da API da Anthropic** para a análise por IA é colada em cada aparelho e fica só nele. O modelo está em `MODEL`, no `app.js`.
-- Uma análise por dia: ao salvar, o app avisa e pede confirmação. Depois de analisado, o dia fica travado (também pelas regras do Firestore, por isso publique o `firestore.rules` atualizado). Se a análise falhar, o dia continua editável.
-- Backup criptografado (AES-GCM) continua disponível.
+```sh
+node --check app.js
+node tests/unit.cjs
+npm install --no-save --package-lock=false playwright@1.58.2
+npx playwright install chromium
+node tests/smoke.cjs
+```
 
-## Privacidade
+Os testes usam Firebase e Anthropic simulados, sem consumir créditos, ler diários reais ou excluir contas reais. Execute testes de integração adicionais em um projeto de homologação antes da produção: criação/login/recuperação, regras entre dois usuários, análise com chave de teste, sincronização entre dispositivos, importação de backup v1 e exclusão.
 
-Os textos ficam no Firestore **sem criptografia de ponta a ponta**: as regras impedem outros usuários de lerem, mas quem administra o projeto Firebase consegue ver os dados no console. Para uso pessoal ou familiar isso costuma ser aceitável. Se quiser que nem o administrador consiga ler, é preciso criptografar no aparelho, e aí perder a senha significa perder o diário.
+## Publicar com segurança
 
-O app oferece reflexões de apoio e não substitui psicólogo ou psiquiatra. Em crise, ligue 188 (CVV, 24 h).
+1. Backup do código original: branch `backup/pre-redesign-2026-12-30`. Nova versão: `redesign/diario-terapia-v2`.
+2. Verificar os testes e revisar o pull request. Exportar backup criptografado dos próprios registros, se necessário.
+3. Conferir as regras atuais na Firebase Console; publicar a versão revisada de `firestore.rules` **somente após testar com o emulador/homologação**. O commit no GitHub não altera regras do Firebase.
+4. Confirmar o domínio autorizado no Firebase Authentication e disponibilidade do modelo de IA.
+5. Após aprovação, fazer merge para `main`. GitHub Settings → Pages → Deploy from a branch → main → / (root).
+6. Verificar https://3rdgames.github.io/diarioterapia/ em navegadores móveis e desktop usando conta de teste. Para rollback, reverta o merge e revise separadamente regras do Firebase.
+
+Nenhum segredo de API da Anthropic, PIN, senha ou diário deve ser enviado ao GitHub.

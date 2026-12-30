@@ -1,14 +1,18 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Dias já analisados ficam travados: não podem mais ser alterados (só apagados junto com a conta).
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
     match /users/{uid}/entries/{day} {
-      allow read, create, delete: if request.auth != null && request.auth.uid == uid;
-      allow update: if request.auth != null && request.auth.uid == uid
-                    && resource.data.get('locked', false) != true;
+      allow read, create, delete: if owner(uid);
+      // Também protege análises legadas que não tinham a flag locked.
+      allow update: if owner(uid)
+                    && resource.data.get('locked', false) != true
+                    && resource.data.get('an', null) == null;
     }
     match /users/{uid}/reports/{month} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if owner(uid);
     }
   }
 }
