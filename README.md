@@ -6,7 +6,7 @@ Diário pessoal responsivo em português brasileiro. A versão v2 mantém o Fire
 
 - Cadastro, login por e-mail e senha, recuperação de senha e PIN local de seis dígitos.
 - Início com resumo de registros, humor médio e histórico; diário com calendário e cinco humores; evolução mensal com gráfico e relatório opcional.
-- Salvar sem IA; análises diárias e mensais com consentimento explícito antes do envio ao Cloudflare Workers AI. Dias analisados ficam bloqueados.
+- Salvar sem IA; análises diárias e mensais com aviso junto ao botão e autorização pelo próprio clique antes do envio ao Cloudflare Workers AI. Dias analisados ficam bloqueados.
 - Backup AES-GCM com PBKDF2, compatível com o formato v1. Importação de backup e diário local antigo não substitui registros já existentes.
 - Tema claro, escuro ou do sistema; instalação pelo menu do navegador; interface adaptativa.
 - Conta, saída e exclusão com reautenticação.
