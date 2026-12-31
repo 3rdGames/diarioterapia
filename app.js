@@ -135,7 +135,7 @@ function home(){
   <section class="panel" data-panel="inicio" id="dash"></section>
   <section class="panel" data-panel="diario" hidden><div class="journal-grid"><div class="sec"><div class="row"><button id="pv" class="ic" aria-label="Mês anterior"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="mt" style="text-transform:capitalize"></h2><button id="nx" class="ic" aria-label="Próximo mês"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div><div class="cal" id="cal"></div><button class="btn o" id="today">Voltar para hoje</button></div><div class="editor-stack"><div class="sec" id="ed"></div><div id="an"></div></div></div></section>
   <section class="panel" data-panel="evolucao" hidden><div class="sec"><div class="row"><button class="ic" id="mp" aria-label="Mês anterior">‹</button><h2 id="monthLabel"></h2><button class="ic" id="mn" aria-label="Próximo mês">›</button></div><div id="trend"></div></div><div id="mr"></div></section>
-  <section class="panel" data-panel="conta" hidden><div class="settings-grid"><div><div id="ac"></div><div id="themeCard" class="sec"><h2>Aparência</h2><label class="label" for="themeChoice">Tema</label><select id="themeChoice"><option value="auto">Sistema</option><option value="light">Claro</option><option value="dark">Escuro</option></select></div></div><div><div id="ak"></div><div id="bk"></div></div></div><div class="sec"><h2>Privacidade</h2><p class="mut">O diário fica no Firebase da aplicação. O acesso é vinculado à sua conta; os responsáveis pela infraestrutura podem ter acesso aos dados. Não há criptografia de ponta a ponta. O PIN é uma barreira local, não criptografia. As análises são opcionais e enviam o texto selecionado ao serviço Cloudflare Workers AI após sua confirmação. Não compartilhe backups.</p></div></section>
+  <section class="panel" data-panel="conta" hidden><div class="settings-grid"><div><div id="ac"></div><div id="themeCard" class="sec"><h2>Aparência</h2><label class="label" for="themeChoice">Tema</label><select id="themeChoice"><option value="auto">Sistema</option><option value="light">Claro</option><option value="dark">Escuro</option></select></div></div><div><div id="ak"></div><div id="bk"></div></div></div><div class="sec"><h2>Privacidade</h2><p class="mut">O diário fica no Firebase da aplicação. O acesso é vinculado à sua conta; os responsáveis pela infraestrutura podem ter acesso aos dados. Não há criptografia de ponta a ponta. O PIN é uma barreira local, não criptografia. As análises são opcionais. Ao solicitar uma análise ou relatório, você autoriza o envio do texto selecionado ao serviço Cloudflare Workers AI. Não compartilhe backups.</p></div></section>
   <p class="footnote">O Diário Terapia é um espaço de reflexão e não substitui acompanhamento psicológico ou psiquiátrico. Em situação de risco imediato, procure atendimento de emergência.</p></main></div>`;
   const current=page;page='';changePage(current);
   $('#welcome').textContent='Olá, '+me.name+'. '+new Date().toLocaleDateString('pt-BR',{day:'numeric',month:'long'});
@@ -179,11 +179,10 @@ function editor(){
  const ta=el('textarea',{placeholder:'Como foi seu dia? Escreva o que aconteceu, como se sentiu e o que gostaria de lembrar.',value:txtOf(e),readOnly:lk});ta.setAttribute('aria-label','Registro do dia');ta.oninput=()=>dirty=true;
  const sv=el('button',{className:'btn'},'Salvar registro'),ai=el('button',{className:'btn o'},'Salvar e analisar com IA'),msg=el('p',{className:'mut'});msg.setAttribute('role','status');
  box.append(h,el('p',{className:'mut'},'Como você está se sentindo?'),mv,el('p',{className:'label'},'Seu diário'),ta);
- if(lk){msg.textContent='Registro analisado e bloqueado para edição.';box.append(msg);return}box.append(sv,ai,msg);
+ if(lk){msg.textContent='Registro analisado e bloqueado para edição.';box.append(msg);return}const notice=el('p',{className:'mut',id:'daily-ai-notice'},'Ao analisar, seu texto e humor serão enviados ao Cloudflare Workers AI. O registro ficará bloqueado após a análise.');ai.setAttribute('aria-describedby',notice.id);box.append(sv,notice,ai,msg);
  async function persist(analyzeNow){
   if(busy)return;const t=ta.value.trim();if(!t){msg.textContent='Escreva sobre seu dia primeiro.';return}
   if(analyzeNow&&!AI_ENDPOINT){msg.textContent='A IA online ainda não foi configurada. Seu registro pode ser salvo normalmente.';return}
-  if(analyzeNow&&!confirm('O texto deste dia e seu humor serão enviados ao serviço de IA Cloudflare para gerar uma reflexão. Se for concluída, o registro será bloqueado. Deseja continuar?'))return;
   const o={...e,mood,txt:t},previous=E[date];busy=true;sv.disabled=ai.disabled=true;ta.readOnly=true;msg.textContent='Salvando…';
   try{E[date]=o;await save();dirty=false;cal();dashboard();monthly();msg.textContent='Registro salvo na nuvem.';
    if(analyzeNow){msg.textContent='Analisando…';const analysis=await analyze(o,date);if(typeof analysis?.analise!=='string'||!analysis.analise.trim()||!Array.isArray(analysis.dicas)||!analysis.dicas.every(x=>typeof x==='string'))throw Error('Resposta de IA inválida.');const final={...o,an:analysis,locked:true};E[date]=final;try{await save()}catch(err){E[date]=o;throw err}editor();showAn();dashboard()}
@@ -207,7 +206,12 @@ async function ask(kind,text,period,mood=0){
  finally{clearTimeout(timeout)}
 }
 const analyze=(o,date)=>ask('daily',o.txt,date,Number(o.mood)||0);
-function list(t,a){const f=document.createDocumentFragment();if(!Array.isArray(a)||!a.length)return f;f.append(el('h3',0,t));const u=el('ul');a.forEach(x=>u.append(el('li',0,x)));f.append(u);return f}
+// Remove marcadores duplicados da IA sem alterar os registros salvos.
+function cleanListItem(x){
+  if(typeof x!=='string')return '';
+  return x.trim().replace(/\*\*([^*\n]+)\*\*/g,'$1').replace(/^(?:(?:[;:•●▪◦‣⁃·–—*#]+|&(?:bull|middot|#8226|#x2022);|\d+[.)](?=\s)|-(?=\s))\s*)+/iu,'').trim();
+}
+function list(t,a){const f=document.createDocumentFragment();if(!Array.isArray(a))return f;const items=a.map(cleanListItem).filter(Boolean);if(!items.length)return f;f.append(el('h3',0,t));const u=el('ul');items.forEach(x=>u.append(el('li',0,x)));f.append(u);return f}
 function para(t,x){const f=document.createDocumentFragment();if(!x)return f;f.append(el('h3',0,t),el('p',0,x));return f}
 function showAn(){
   const b=$('#an'),a=(E[sel]||{}).an;b.innerHTML='';if(!a)return;
@@ -226,13 +230,13 @@ function monthly(){
   const draw=r=>{out.innerHTML='';if(r)out.append(para('Visão geral',r.resumo),list('Padrões',r.padroes),list('Destaques',r.destaques),list('Pontos de atenção',r.atencao),list('Conselhos para o próximo mês',r.conselhos),para('Meta sugerida',r.meta))};
   draw(R[mk]);
   btn.onclick=async()=>{
-    if(busy)return;if(!AI_ENDPOINT){out.append(el('p',{className:'err'},'A IA online ainda não foi configurada.'));return}if(!confirm('O texto dos registros deste mês será enviado ao serviço de IA Cloudflare para gerar o relatório (até 14.000 caracteres). Continuar?'))return;busy=true;btn.disabled=true;btn.textContent='Gerando…';
+    if(busy)return;if(!AI_ENDPOINT){out.append(el('p',{className:'err'},'A IA online ainda não foi configurada.'));return}busy=true;btn.disabled=true;btn.textContent='Gerando…';
     const txt=days.map(k=>`${k} | humor ${E[k].mood||'?'} | ${txtOf(E[k])}`).join('\n').slice(0,14000);
     try{const x=await ask('monthly',txt,mk);if(typeof x?.resumo!=='string'||!x.resumo.trim())throw Error('Resposta de IA inválida.');const prev=R[mk];R[mk]=x;try{await save()}catch(err){if(prev)R[mk]=prev;else delete R[mk];throw err}draw(x);btn.textContent='Gerar novamente'}
     catch(e){out.innerHTML='';out.append(el('p',{className:'err'},'Falha: '+e.message));btn.textContent='Tentar de novo'}
     busy=false;btn.disabled=false;
   };
-  c.append(btn,out);box.append(el('hr'),c);
+  const notice=el('p',{className:'mut',id:'monthly-ai-notice'},'Ao gerar, os textos e humores deste mês serão enviados ao Cloudflare Workers AI (até 14.000 caracteres).');btn.setAttribute('aria-describedby',notice.id);c.append(notice,btn,out);box.append(el('hr'),c);
 }
 
 const b64=u=>{let s='';for(const x of u)s+=String.fromCharCode(x);return btoa(s)},ub=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));

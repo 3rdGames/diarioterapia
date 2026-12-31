@@ -3,6 +3,7 @@ const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/st
 const code=fs.readFileSync(require('node:path').join(__dirname,'../app.js'),'utf8').replace(/^import .*;$/gm,'').split('if(NOCFG)app.innerHTML')[0];
 const ctx=vm.createContext({document:{querySelector:()=>({}),documentElement:{dataset:{}}},firebaseConfig:{apiKey:'COLE'},localStorage:{getItem:()=>null},crypto:globalThis.crypto,TextEncoder,TextDecoder,Uint8Array,btoa,atob,console});
 vm.runInContext(code,ctx);
+for(const [input,expected] of [['; Respire.','Respire.'],['• ; - Faça uma pausa.','Faça uma pausa.'],['2. Escreva; depois descanse.','Escreva; depois descanse.'],['&bull; Converse.','Converse.'],['  **Reflita**','Reflita'],['-5 minutos','-5 minutos'],[';', ''],['Autocuidado: respire.','Autocuidado: respire.']]) assert.equal(vm.runInContext('cleanListItem('+JSON.stringify(input)+')',ctx),expected);
 (async()=>{
  const result=await vm.runInContext(`(async()=>{
   const pin=await newPin('123456'),other=await newPin('123456');
