@@ -1,0 +1,19 @@
+name = "diario-terapia-ai"
+main = "index.mjs"
+compatibility_date = "2026-12-30"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT_ID = "diario-terapia-app"
+ALLOWED_ORIGIN = "https://3rdgames.github.io"
+
+[ai]
+binding = "AI"
+
+[[ratelimits]]
+name = "AI_LIMIT"
+namespace_id = "982473106"
+simple = { limit = 3, period = 60 }
+
+[observability]
+enabled = false
